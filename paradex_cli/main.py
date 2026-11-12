@@ -914,6 +914,16 @@ async def _sign_register_sub_operator_message(
 
     # Sub-operator signing is a StarkNet-key off-chain SNIP-12 signature.
     paccount = _onchain_account(env)
+    # The signature is bound to the signing account's address, so it must be the
+    # sub-operator the nonce and message name.
+    if int(sub_operator_address, 16) != paccount.l2_address:
+        typer.echo(
+            f"sub_operator_address {sub_operator_address} is not PARADEX_ACCOUNT_ADDRESS "
+            f"{hex(paccount.l2_address)}: set PARADEX_ACCOUNT_ADDRESS and PARADEX_ACCOUNT_KEY "
+            "to the sub-operator's account.",
+            err=True,
+        )
+        raise typer.Exit(code=1)
 
     transfer_registry_address = TRANSFER_REGISTRY_ADDRESSES[env]
 
@@ -993,17 +1003,36 @@ def sign_register_sub_operator_message(
     )
 
 
+def _starknet_account(pclient: Paradex) -> ParadexAccount:
+    """Return the Starknet-keyed account at PARADEX_ACCOUNT_ADDRESS.
+
+    The address is passed explicitly. Without it, ``ParadexAccount`` computes
+    the legacy proxy-class address from the key, which is wrong for accounts
+    created with the current account class (and for sub-operator accounts).
+    The account must already be onboarded, so ``is_onboarded=True`` makes auth
+    skip ``POST /onboarding``.
+    """
+    return ParadexAccount(
+        config=pclient.config,
+        l1_address="0x0",
+        l2_private_key=ACCOUNT_KEY,
+        l2_address=ACCOUNT_ADDRESS,
+        is_onboarded=True,
+    )
+
+
 def _authed_paradex(env: str) -> Paradex:
     """Return a Paradex client authenticated as the main account.
 
-    ``Paradex(...)`` only auto-initialises the account (and thus onboards +
-    auths) when an ``l1_address`` is supplied, so we initialise explicitly with
-    the L2 key. ``init_account`` runs onboarding + auth, leaving a JWT on the
-    api_client for the private subkey endpoints. ``l1_address="0x0"`` matches
-    how the other commands construct the account from an L2 key.
+    Builds the account at PARADEX_ACCOUNT_ADDRESS and mints a JWT with
+    ``POST /auth``, leaving it on the api_client for the private subkey
+    endpoints. ``Paradex.init_account`` is not used: it derives or looks up the
+    address from the key, which can differ from PARADEX_ACCOUNT_ADDRESS (the
+    legacy proxy class, sub-operator accounts).
     """
     pclient = Paradex(env=env)
-    pclient.init_account(l1_address="0x0", l2_private_key=ACCOUNT_KEY)
+    pclient.account = _starknet_account(pclient)
+    pclient.api_client.init_account(pclient.account)
     return pclient
 
 
@@ -1070,7 +1099,8 @@ def _evm_authed_paradex(
 def _onchain_account(env: str, l1_key: str | None = None):
     """Return an account capable of signing on-chain transactions.
 
-    - StarkNet account (default): a ``ParadexAccount`` built from the L2 key.
+    - StarkNet account (default): a ``ParadexAccount`` built from the L2 key,
+      at PARADEX_ACCOUNT_ADDRESS.
     - EVM (EIP-191) account: when ``l1_key`` is supplied, a ``ParadexEvm``
       account whose ``.starknet`` is backed by the EIP-191 signer (requires
       paradex_py with EIP-191 on-chain signing). Both expose ``.starknet``,
@@ -1091,8 +1121,7 @@ def _onchain_account(env: str, l1_key: str | None = None):
         # contract reads on the public RPC path.
         account.jwt_token = None
         return account
-    pclient = Paradex(env=env)
-    return ParadexAccount(config=pclient.config, l1_address="0x0", l2_private_key=ACCOUNT_KEY)
+    return _starknet_account(Paradex(env=env))
 
 
 def _register_payload_for(

@@ -309,12 +309,27 @@ def _mock_authed_paradex():
     return pclient
 
 
+def _assert_starknet_account_kwargs(mock_account):
+    """The account is built at PARADEX_ACCOUNT_ADDRESS with kwargs ParadexAccount accepts."""
+    import inspect
+
+    from paradex_py.account.account import ParadexAccount as RealParadexAccount
+
+    valid = set(inspect.signature(RealParadexAccount.__init__).parameters) - {"self"}
+    mock_account.assert_called_once()
+    _, kwargs = mock_account.call_args
+    assert set(kwargs).issubset(valid), f"ParadexAccount called with unknown kwargs: {set(kwargs) - valid}"
+    # Passed explicitly: without it ParadexAccount derives the legacy proxy-class address.
+    assert kwargs["l2_address"] == ACCOUNT
+    assert kwargs["l2_private_key"] == KEY
+    assert kwargs["is_onboarded"] is True
+
+
 def test_authed_paradex_uses_valid_constructor_kwargs(setup_env_vars):
     """Guard against passing kwargs Paradex.__init__ doesn't accept.
 
     The command tests patch _authed_paradex wholesale, so they never exercise
-    the real Paradex(...) call; this test does, with Paradex mocked, and would
-    have caught the l2_address regression.
+    the real Paradex(...) call; this test does, with Paradex mocked.
     """
     import inspect
 
@@ -324,11 +339,10 @@ def test_authed_paradex_uses_valid_constructor_kwargs(setup_env_vars):
 
     valid_params = set(inspect.signature(RealParadex.__init__).parameters) - {"self"}
 
-    valid_init_params = set(
-        inspect.signature(RealParadex.init_account).parameters
-    ) - {"self"}
-
-    with patch("paradex_cli.main.Paradex") as mock_paradex:
+    with (
+        patch("paradex_cli.main.Paradex") as mock_paradex,
+        patch("paradex_cli.main.ParadexAccount") as mock_account,
+    ):
         client = main._authed_paradex("testnet")
 
     assert mock_paradex.call_count == 1
@@ -338,14 +352,52 @@ def test_authed_paradex_uses_valid_constructor_kwargs(setup_env_vars):
     )
     assert kwargs["env"] == "testnet"
 
-    # Must explicitly initialise the account (onboard + auth) with valid kwargs,
-    # otherwise no JWT is set and the private subkey endpoints reject the call.
-    client.init_account.assert_called_once()
-    _, init_kwargs = client.init_account.call_args
-    assert set(init_kwargs).issubset(valid_init_params), (
-        f"init_account called with unknown kwargs: {set(init_kwargs) - valid_init_params}"
-    )
-    assert init_kwargs["l1_address"] == "0x0"
+    _assert_starknet_account_kwargs(mock_account)
+    # Paradex.init_account derives the address itself; the CLI must not use it.
+    client.init_account.assert_not_called()
+    # Auth runs on the api_client with the account at PARADEX_ACCOUNT_ADDRESS,
+    # leaving a JWT for the private subkey endpoints.
+    assert client.account is mock_account.return_value
+    client.api_client.init_account.assert_called_once_with(mock_account.return_value)
+
+
+def test_onchain_account_starknet_uses_account_address(setup_env_vars):
+    """Without an L1 key the on-chain account is the Starknet account at
+    PARADEX_ACCOUNT_ADDRESS, not the legacy address derived from the key."""
+    import paradex_cli.main as main
+
+    with (
+        patch("paradex_cli.main.Paradex") as mock_paradex,
+        patch("paradex_cli.main.ParadexAccount") as mock_account,
+        patch("paradex_cli.main.ParadexEvm") as mock_pevm,
+    ):
+        account = main._onchain_account("testnet")
+
+    mock_pevm.assert_not_called()
+    assert account is mock_account.return_value
+    _assert_starknet_account_kwargs(mock_account)
+    assert mock_account.call_args.kwargs["config"] is mock_paradex.return_value.config
+
+
+def test_starknet_account_address_is_used_as_given(setup_env_vars):
+    """With the real ParadexAccount, the address is PARADEX_ACCOUNT_ADDRESS
+    even though the key's legacy proxy-class address differs."""
+    import paradex_cli.main as main
+    from paradex_py.account.utils import derive_l2_address_starknet
+
+    config = MagicMock()
+    config.l1_chain_id = "11155111"
+    config.starknet_chain_id = "PRIVATE_SN_POTC_SEPOLIA"
+    config.starknet_fullnode_rpc_url = "https://rpc.example.invalid"
+    config.paraclear_account_hash = "0x1"
+    config.paraclear_account_proxy_hash = "0x2"
+    pclient = MagicMock()
+    pclient.config = config
+
+    account = main._starknet_account(pclient)
+
+    assert account.l2_address == int(ACCOUNT, 16)
+    assert account.l2_address != derive_l2_address_starknet(config, account.l2_public_key)
 
 
 def test_register_subkey_command(setup_env_vars):

@@ -626,6 +626,7 @@ MOCK_SIGNATURE = [111, 222]
 @pytest.mark.asyncio
 async def test_sign_register_sub_operator_message(mock_account, setup_env_vars):
     """Unit-test the async signing helper."""
+    mock_account.l2_address = int(SUB_OPERATOR_ADDRESS, 16)
     mock_account.starknet.client.call_contract = AsyncMock(return_value=[MOCK_NONCE])
     mock_account.starknet.sign_message = MagicMock(return_value=MOCK_SIGNATURE)
     mock_account.config.starknet_chain_id = "0x5354524b4e45545f54455354"
@@ -651,6 +652,29 @@ async def test_sign_register_sub_operator_message(mock_account, setup_env_vars):
 
 
 @pytest.mark.asyncio
+async def test_sign_register_sub_operator_message_wrong_account(mock_account, setup_env_vars):
+    """The signature is bound to the signing account, so signing as an account
+    other than sub_operator_address must exit before anything is signed."""
+    import typer
+
+    mock_account.l2_address = int(SUB_OPERATOR_ADDRESS, 16) + 1
+    mock_account.starknet.client.call_contract = AsyncMock(return_value=[MOCK_NONCE])
+    mock_account.starknet.sign_message = MagicMock(return_value=MOCK_SIGNATURE)
+
+    with (
+        patch("paradex_cli.main.Paradex"),
+        patch("paradex_cli.main.ParadexAccount", return_value=mock_account),
+        pytest.raises(typer.Exit),
+    ):
+        await _sign_register_sub_operator_message(
+            VAULT_ADDRESS, SUB_OPERATOR_ADDRESS, "testnet"
+        )
+
+    mock_account.starknet.client.call_contract.assert_not_awaited()
+    mock_account.starknet.sign_message.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_sign_register_sub_operator_message_invalid_env(mock_account, setup_env_vars):
     """Unsupported environment must exit with a non-zero code."""
     import typer
@@ -664,6 +688,7 @@ async def test_sign_register_sub_operator_message_invalid_env(mock_account, setu
 def test_sign_register_sub_operator_message_command(setup_env_vars):
     """CLI smoke-test: command wires args correctly and exits 0."""
     mock_account_obj = MagicMock()
+    mock_account_obj.l2_address = int(SUB_OPERATOR_ADDRESS, 16)
     mock_account_obj.starknet.client.call_contract = AsyncMock(return_value=[MOCK_NONCE])
     mock_account_obj.starknet.sign_message = MagicMock(return_value=MOCK_SIGNATURE)
     mock_account_obj.config.starknet_chain_id = "0x5354524b4e45545f54455354"

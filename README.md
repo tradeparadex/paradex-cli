@@ -40,6 +40,8 @@ paradex-cli <command>
 
 All commands require `PARADEX_ACCOUNT_ADDRESS` and `PARADEX_ACCOUNT_KEY`.
 
+For a Starknet-keyed account, `PARADEX_ACCOUNT_ADDRESS` is the account the CLI acts on, as given; it is not derived from the key. The account must already be onboarded.
+
 **Option 1 — `.env` file (recommended)**
 
 Copy the example and fill in your credentials. The CLI auto-loads `.env` from the current directory.
