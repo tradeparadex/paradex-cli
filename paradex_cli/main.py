@@ -12,6 +12,7 @@ import marshmallow_dataclass
 import secrets
 import typer
 from paradex_py.account.starknet import Account as StarknetAccount
+from paradex_py.api.models import BridgedToken
 from paradex_py.paradex import Paradex, ParadexAccount
 from paradex_py.paradex_evm import ParadexEvm
 from starknet_py.contract import Contract
@@ -569,9 +570,19 @@ def submit_invoke_tx(
     asyncio.run(_submit_invoke_tx(paccount, tx_file=tx_file_path, sig_files=sig_files))
 
 
+def _usdc_token(paccount: ParadexAccount) -> BridgedToken:
+    """USDC entry of the system config, matched by symbol: the order of
+    ``bridged_tokens`` is not guaranteed and differs between environments."""
+    for token in paccount.config.bridged_tokens:
+        if token.symbol == "USDC":
+            return token
+    raise ValueError("USDC not found in the bridged tokens of this environment")
+
+
 async def _withdraw_to_l1(paccount: ParadexAccount, l1_recipient: str, amount_decimal: Decimal):
     paraclear_address = paccount.config.paraclear_address
-    usdc_address = paccount.config.bridged_tokens[0].l2_token_address
+    usdc = _usdc_token(paccount)
+    usdc_address = usdc.l2_token_address
 
     account_contract = await load_contract_from_account(
         address=paccount.l2_address, account=paccount
@@ -581,8 +592,8 @@ async def _withdraw_to_l1(paccount: ParadexAccount, l1_recipient: str, amount_de
     )
     print(f"Paraclear Contract: {paraclear_address}")
     paraclear_decimals = paccount.config.paraclear_decimals
-    usdc_decimals = paccount.config.bridged_tokens[0].decimals
-    l2_bridge_address = paccount.config.bridged_tokens[0].l2_bridge_address
+    usdc_decimals = usdc.decimals
+    l2_bridge_address = usdc.l2_bridge_address
 
     l2_bridge_contract = await load_contract_from_account(
         address=l2_bridge_address, account=paccount
@@ -613,7 +624,7 @@ async def _withdraw_to_l1(paccount: ParadexAccount, l1_recipient: str, amount_de
     if l2_bridge_version >= 2:
         # StarkGate v2 (Cairo 1) multi-token bridge:
         # initiate_token_withdraw(l1_token: EthAddress, l1_recipient: EthAddress, amount: u256)
-        l1_token_address = paccount.config.bridged_tokens[0].l1_token_address
+        l1_token_address = usdc.l1_token_address
         calls.append(
             l2_bridge_contract.functions["initiate_token_withdraw"].prepare_invoke_v3(
                 l1_token={"address": int_16(l1_token_address)},
@@ -665,7 +676,8 @@ async def _transfer_on_l2(
     paccount: ParadexAccount, target_l2_address: str, amount_decimal: Decimal
 ):
     paraclear_address = paccount.config.paraclear_address
-    usdc_address = paccount.config.bridged_tokens[0].l2_token_address
+    usdc = _usdc_token(paccount)
+    usdc_address = usdc.l2_token_address
 
     account_contract = await load_contract_from_account(
         address=paccount.l2_address, account=paccount
@@ -679,7 +691,7 @@ async def _transfer_on_l2(
     usdc_contract = await load_contract_from_account(
         address=usdc_address, account=paccount
     )
-    usdc_decimals = paccount.config.bridged_tokens[0].decimals
+    usdc_decimals = usdc.decimals
 
     token_asset_bal = await paraclear_contract.functions["get_token_asset_balance"].call(
         account=paccount.starknet.address, token_address=int_16(usdc_address)
@@ -738,7 +750,8 @@ def transfer_on_l2(
 async def _deposit_to_paraclear(paccount: ParadexAccount, amount_decimal: Decimal):
 
     paraclear_address = paccount.config.paraclear_address
-    usdc_address = paccount.config.bridged_tokens[0].l2_token_address
+    usdc = _usdc_token(paccount)
+    usdc_address = usdc.l2_token_address
 
     account_contract = await load_contract_from_account(
         address=paccount.l2_address, account=paccount
@@ -752,7 +765,7 @@ async def _deposit_to_paraclear(paccount: ParadexAccount, amount_decimal: Decima
     usdc_contract = await load_contract_from_account(
         address=usdc_address, account=paccount
     )
-    usdc_decimals = paccount.config.bridged_tokens[0].decimals
+    usdc_decimals = usdc.decimals
     print(f"usdc_address: {usdc_address}")
     token_asset_bal = await paraclear_contract.functions["get_token_asset_balance"].call(
         account=paccount.l2_address, token_address=int_16(usdc_address)
