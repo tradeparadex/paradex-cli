@@ -75,7 +75,20 @@ def mock_account():
     mock_account.config.paraclear_address = "0x456"
     mock_account.config.paraclear_decimals = 8
     mock_account.config.bridged_tokens = [
-        MagicMock(l2_token_address="0x789", decimals=6, l2_bridge_address="0xabc")
+        MagicMock(
+            symbol="ETH",
+            decimals=18,
+            l1_token_address="0xe1",
+            l2_token_address="0xe2",
+            l2_bridge_address="0xe3",
+        ),
+        MagicMock(
+            symbol="USDC",
+            decimals=6,
+            l1_token_address="0x29a8",
+            l2_token_address="0x789",
+            l2_bridge_address="0xabc",
+        ),
     ]
     return mock_account
 
@@ -272,18 +285,24 @@ async def test_withdraw_to_l1_legacy_bridge(mock_account, setup_env_vars):
         "getGuardianBackup": MagicMock(call=AsyncMock(return_value=MagicMock(guardianBackup=0x3))),
     }
     with (
-        patch("paradex_cli.main.load_contract_from_account", return_value=mock_contract),
+        patch(
+            "paradex_cli.main.load_contract_from_account", return_value=mock_contract
+        ) as mock_load,
         patch("paradex_cli.main._process_invoke", new_callable=AsyncMock),
     ):
         await _withdraw_to_l1(mock_account, "0x123", Decimal("10.0"))
-        mock_contract.functions["withdraw"].prepare_invoke_v3.assert_called_once()
-        mock_contract.functions["initiate_withdraw"].prepare_invoke_v3.assert_called_once()
+        mock_load.assert_any_call(address="0xabc", account=mock_account)
+        mock_contract.functions["withdraw"].prepare_invoke_v3.assert_called_once_with(
+            token_address=0x789, amount=10 * 10**8
+        )
+        mock_contract.functions["initiate_withdraw"].prepare_invoke_v3.assert_called_once_with(
+            l1_recipient=0x123, amount=10 * 10**6
+        )
 
 
 @pytest.mark.asyncio
 async def test_withdraw_to_l1_v2_bridge(mock_account, setup_env_vars):
     # StarkGate v2 bridge: initiate_token_withdraw(l1_token, l1_recipient, amount).
-    mock_account.config.bridged_tokens[0].l1_token_address = "0xL1USDC".replace("L1USDC", "29a8")
     mock_contract = AsyncMock()
     mock_contract.address = 0x123
     mock_contract.data.cairo_version = 0
@@ -297,12 +316,21 @@ async def test_withdraw_to_l1_v2_bridge(mock_account, setup_env_vars):
         "getGuardianBackup": MagicMock(call=AsyncMock(return_value=MagicMock(guardianBackup=0x0))),
     }
     with (
-        patch("paradex_cli.main.load_contract_from_account", return_value=mock_contract),
+        patch(
+            "paradex_cli.main.load_contract_from_account", return_value=mock_contract
+        ) as mock_load,
         patch("paradex_cli.main._process_invoke", new_callable=AsyncMock),
     ):
         await _withdraw_to_l1(mock_account, "0x456", Decimal("10.0"))
-        mock_contract.functions["withdraw"].prepare_invoke_v3.assert_called_once()
-        mock_contract.functions["initiate_token_withdraw"].prepare_invoke_v3.assert_called_once()
+        mock_load.assert_any_call(address="0xabc", account=mock_account)
+        mock_contract.functions["withdraw"].prepare_invoke_v3.assert_called_once_with(
+            token_address=0x789, amount=10 * 10**8
+        )
+        mock_contract.functions[
+            "initiate_token_withdraw"
+        ].prepare_invoke_v3.assert_called_once_with(
+            l1_token={"address": 0x29A8}, l1_recipient={"address": 0x456}, amount=10 * 10**6
+        )
 
 
 @pytest.mark.asyncio
@@ -318,13 +346,22 @@ async def test_transfer_on_l2(mock_account, setup_env_vars):
         "getGuardianBackup": MagicMock(call=AsyncMock(return_value=MagicMock(guardianBackup=0x3))),
     }
     with (
-        patch("paradex_cli.main.load_contract_from_account", return_value=mock_contract),
+        patch(
+            "paradex_cli.main.load_contract_from_account", return_value=mock_contract
+        ) as mock_load,
         patch("paradex_cli.main._process_invoke", new_callable=AsyncMock),
     ):
         await _transfer_on_l2(mock_account, "0x123", Decimal("10.0"))
-        mock_contract.functions["withdraw"].prepare_invoke_v3.assert_called_once()
-        mock_contract.functions["increase_allowance"].prepare_invoke_v3.assert_called_once()
-        mock_contract.functions["deposit_on_behalf_of"].prepare_invoke_v3.assert_called_once()
+        mock_load.assert_any_call(address="0x789", account=mock_account)
+        mock_contract.functions["withdraw"].prepare_invoke_v3.assert_called_once_with(
+            token_address=0x789, amount=10 * 10**8
+        )
+        mock_contract.functions["increase_allowance"].prepare_invoke_v3.assert_called_once_with(
+            spender=0x456, added_value=10 * 10**6
+        )
+        mock_contract.functions["deposit_on_behalf_of"].prepare_invoke_v3.assert_called_once_with(
+            recipient=0x123, token_address=0x789, amount=10 * 10**8
+        )
 
 
 @pytest.mark.asyncio
@@ -339,12 +376,42 @@ async def test_deposit_to_paraclear(mock_account, setup_env_vars):
         "getGuardianBackup": MagicMock(call=AsyncMock(return_value=MagicMock(guardianBackup=0x3))),
     }
     with (
-        patch("paradex_cli.main.load_contract_from_account", return_value=mock_contract),
+        patch(
+            "paradex_cli.main.load_contract_from_account", return_value=mock_contract
+        ) as mock_load,
         patch("paradex_cli.main._process_invoke", new_callable=AsyncMock),
     ):
         await _deposit_to_paraclear(mock_account, Decimal("10.0"))
-        mock_contract.functions["deposit"].prepare_invoke_v3.assert_called_once()
-        mock_contract.functions["increase_allowance"].prepare_invoke_v3.assert_called_once()
+        mock_load.assert_any_call(address="0x789", account=mock_account)
+        mock_contract.functions["deposit"].prepare_invoke_v3.assert_called_once_with(
+            0x789, 10 * 10**8
+        )
+        mock_contract.functions["increase_allowance"].prepare_invoke_v3.assert_called_once_with(
+            spender=0x456, added_value=10 * 10**6
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "command, args",
+    [
+        (_withdraw_to_l1, ("0x123", Decimal("10.0"))),
+        (_transfer_on_l2, ("0x123", Decimal("10.0"))),
+        (_deposit_to_paraclear, (Decimal("10.0"),)),
+    ],
+)
+async def test_fund_commands_stop_without_usdc(mock_account, setup_env_vars, command, args):
+    mock_account.config.bridged_tokens = mock_account.config.bridged_tokens[:1]  # ETH only
+    with (
+        patch(
+            "paradex_cli.main.load_contract_from_account", new_callable=AsyncMock
+        ) as mock_load,
+        patch("paradex_cli.main._process_invoke", new_callable=AsyncMock) as mock_process,
+    ):
+        with pytest.raises(ValueError, match="USDC"):
+            await command(mock_account, *args)
+        mock_load.assert_not_called()
+        mock_process.assert_not_called()
 
 
 @pytest.mark.asyncio
